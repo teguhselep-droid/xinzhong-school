@@ -87,6 +87,7 @@ export async function POST(req: Request) {
   } catch (error) {
     if (error instanceof ClassRequestError) return reply({ error: error.message }, error.status);
     for (let cause: unknown = error; cause instanceof Error; cause = cause.cause) {
+      if (cause.message.includes('CLASSROOM_CONFLICT')) return reply({ error: 'Ruang kelas sudah dipakai pada waktu tersebut. Pilih ruang atau jadwal lain. / 该时段教室已被占用，请选择其他教室或时间。' }, 409);
       if (cause.message.includes('INACTIVE_STUDENT_ENROLLMENT')) {
         return reply({ error: 'Murid nonaktif tidak dapat didaftarkan / 非在读学生无法报名' }, 409);
       }

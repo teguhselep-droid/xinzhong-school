@@ -17,7 +17,9 @@ export const teacherMeetingCount = sql<number>`(
 const studentName = sql<string>`trim(${students.nameId} || ' ' || ${students.nameZh})`;
 const totalPresent = sql<number>`(select count(*) from class_attendance a where a.day_id = ${classDays.id} and a.present = 1)`;
 const classColumns = {
-  id: classes.id, code: classes.code, name: classes.name, location: classes.location, monthlyFee: classes.monthlyFee, dailyFee: classes.dailyFee,
+  id: classes.id, code: classes.code, name: classes.name, classroomId: classes.classroomId,
+  location: sql<string>`coalesce((select name from classrooms where id = ${classes.classroomId}), ${classes.location})`,
+  monthlyFee: classes.monthlyFee, dailyFee: classes.dailyFee,
   teacherId: classes.teacherId, teacher: teacherName, revision: classes.revision,
   createdAt: classes.createdAt, recordedBy: classes.recordedBy,
   start: sql<string | null>`(select min(d.date) from class_days d where d.class_id = ${classes.id})`,
@@ -72,7 +74,9 @@ export async function classDetails(db: ReturnType<typeof getDb>, id: string, sta
   const days = await db.select({
     id: classDays.id, code: dayCode, date: classDays.date, time: classDays.time, minutes: classDays.minutes,
     teacherId: actualTeacher, teacher: teacherName,
-    location: sql<string>`coalesce(${classDays.location}, ${classes.location})`,
+    classroomId: sql<number | null>`coalesce(${classDays.classroomId}, ${classes.classroomId})`,
+    location: sql<string>`case when ${classDays.recordedAt} is not null then coalesce(${classDays.location}, ${classes.location})
+      else coalesce((select name from classrooms where id = coalesce(${classDays.classroomId}, ${classes.classroomId})), ${classDays.location}, ${classes.location}) end`,
     attendance: sql<number | null>`case when ${classDays.recordedAt} is not null then ${totalPresent} end`,
     recordedAt: classDays.recordedAt, revision: classDays.revision,
   }).from(classDays).innerJoin(classes, eq(classes.id, classDays.classId))

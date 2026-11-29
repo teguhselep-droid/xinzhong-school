@@ -81,12 +81,20 @@ export const teachers = sqliteTable('teachers', {
   revision: integer('revision').notNull().default(0),
   updateToken: text('update_token'),
 });
+export const classrooms = sqliteTable('classrooms', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull().unique(),
+  revision: integer('revision').notNull().default(0),
+  createdAt: text('created_at').notNull(),
+  recordedBy: text('recorded_by').notNull(),
+});
 export const classes = sqliteTable('classes', {
   id: text('id').primaryKey(),
   code: text('code').notNull().unique(),
   name: text('name').notNull(),
   teacherId: integer('teacher_id').notNull().references(() => teachers.id, { onDelete: 'restrict' }),
   location: text('location').notNull(),
+  classroomId: integer('classroom_id').references(() => classrooms.id, { onDelete: 'restrict' }),
   monthlyFee: integer('monthly_fee'),
   dailyFee: integer('daily_fee'),
   createdAt: text('created_at'),
@@ -104,6 +112,7 @@ export const classDays = sqliteTable('class_days', {
   minutes: integer('minutes').notNull(),
   teacherId: integer('teacher_id').references(() => teachers.id, { onDelete: 'restrict' }),
   location: text('location'),
+  classroomId: integer('classroom_id').references(() => classrooms.id, { onDelete: 'restrict' }),
   recordedAt: text('recorded_at'),
   recorderId: text('recorder_id').references(() => users.id, { onDelete: 'restrict' }),
   revision: integer('revision').notNull().default(0),

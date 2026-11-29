@@ -2,7 +2,7 @@ import { and, eq, sql, type SQL } from 'drizzle-orm';
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 import { getDb } from '@/db';
-import { classDays, classes, teachers } from '@/db/schema';
+import { classDays, classes, classrooms, teachers } from '@/db/schema';
 import { classRoster, meetingRoster } from '@/lib/class-data';
 import { canManageClasses, canTakeAttendance, classPages, meetingStart } from '@/lib/class-fields';
 import { todayJakarta } from '@/lib/student-fields';
@@ -33,13 +33,14 @@ const location = z.string().trim().min(1).max(200);
 const minutes = z.number().int().min(1).max(1440);
 const classProfile = {
   id: classId, name: z.string().trim().min(1).max(200), teacherId, location,
+  classroomId: z.number().int().positive(),
   dailyFee: z.number().int().min(1).max(maxTransactionAmount).nullable().optional(),
   monthlyFee: z.number().int().min(0).max(maxTransactionAmount).nullable().optional(),
   studentIds: z.array(z.number().int().positive()).max(300),
 };
 const meetingProfile = {
   id: z.string().min(1).max(40), classId, revision: z.number().int().nonnegative(),
-  date, time: clock, minutes, teacherId, location,
+  date, time: clock, minutes, teacherId, location, classroomId: z.number().int().positive(),
 };
 const input = z.discriminatedUnion('action', [
   z.object({
@@ -82,6 +83,9 @@ export async function classRequest(db: DB, staff: Staff, body: unknown) {
   if (data.action === 'add-day' || data.action === 'remove-day') return changeSchedule(db, staff, data);
   if (data.action === 'add-leave') return addClassLeave(db, staff, data);
   if (data.action === 'remove-leave') return removeClassLeave(db, staff, data);
+  const [room] = await db.select().from(classrooms).where(eq(classrooms.id, data.classroomId));
+  if (!room) throw new ClassRequestError('Pilih ruang kelas terdaftar / 请选择已登记的教室', 400);
+  data.location = room.name;
   const teacher = await teacherLabel(db, data.teacherId);
   if (!teacher) throw new ClassRequestError('Guru tidak ditemukan / 未找到教师', 404);
   if (data.action === 'create' || data.action === 'edit') return saveClass(db, staff, data, teacher);
@@ -181,8 +185,8 @@ async function saveClass(db: DB, staff: Staff, data: ClassInput, teacher: string
     const dates = [...new Set(data.dates)].sort();
     const period = dates[0].slice(2, 4) + dates[0].slice(5, 7);
     const create = sql`
-      insert into classes (id, code, name, teacher_id, location, monthly_fee, daily_fee, created_at, recorded_by, update_token)
-      select ${data.id}, ${period} || printf('%02d', n + 1), ${data.name}, ${data.teacherId}, ${data.location},
+      insert into classes (id, code, name, teacher_id, location, classroom_id, monthly_fee, daily_fee, created_at, recorded_by, update_token)
+      select ${data.id}, ${period} || printf('%02d', n + 1), ${data.name}, ${data.teacherId}, ${data.location}, ${data.classroomId},
         ${data.monthlyFee ?? null}, ${data.dailyFee ?? null}, ${createdAt}, ${staff.username}, ${token}
       from (select coalesce(max(cast(substr(code, 5, 2) as integer)), 0) as n from classes where code like ${period + '%'})
       where n < 99 on conflict(id) do nothing
@@ -223,9 +227,13 @@ async function saveClass(db: DB, staff: Staff, data: ClassInput, teacher: string
     throw new ClassRequestError('Maksimal 300 murid per kelas / 每班最多300名学生');
   }
   const changes = compare(old, { ...data, monthlyFee, dailyFee }, [
-    ['name', 'Nama kelas / 班级名称'], ['teacherId', 'Guru default / 默认教师'], ['location', 'Lokasi / 地点'],
+    ['name', 'Nama kelas / 班级名称'], ['teacherId', 'Guru default / 默认教师'],
     ['monthlyFee', 'Tarif bulanan / 月费'], ['dailyFee', 'Tarif per hari kelas / 每课次学费'],
   ]);
+  if (old.classroomId !== data.classroomId) {
+    const [previousRoom] = old.classroomId ? await db.select().from(classrooms).where(eq(classrooms.id, old.classroomId)) : [];
+    changes.push({ field: 'Ruang kelas / 教室', from: previousRoom?.name ?? old.location, to: data.location });
+  }
   for (const id of added) changes.push({ field: 'Pendaftaran kelas / 班级报名', from: '', to: String(id) });
   for (const student of roster) {
     if (removed.has(student.id)) changes.push({
@@ -237,7 +245,7 @@ async function saveClass(db: DB, staff: Staff, data: ClassInput, teacher: string
   if (!changes.length) return { id: data.id, code: old.code };
 
   const [updated] = await writeBatch(db, [
-    sql`update classes set name = ${data.name}, teacher_id = ${data.teacherId}, location = ${data.location},
+    sql`update classes set name = ${data.name}, teacher_id = ${data.teacherId}, location = ${data.location}, classroom_id = ${data.classroomId},
       monthly_fee = ${monthlyFee}, daily_fee = ${dailyFee},
       revision = revision + 1, update_token = ${token} where id = ${data.id} and revision = ${old.revision}`,
     enroll,
@@ -393,7 +401,8 @@ async function saveMeeting(db: DB, staff: Staff, data: MeetingInput, teacher: st
     : sql.empty();
   const [updated] = await writeBatch(db, [
     sql`update class_days set date = ${data.date}, time = ${data.time}, minutes = ${data.minutes},
-      teacher_id = ${data.teacherId}, location = ${data.location}, revision = revision + 1, update_token = ${token},
+      teacher_id = ${data.teacherId}, location = ${recording || data.classroomId !== group.classroomId ? data.location : null},
+      classroom_id = ${recording || data.classroomId !== group.classroomId ? data.classroomId : null}, revision = revision + 1, update_token = ${token},
       recorded_at = ${recording ? new Date().toISOString() : null},
       recorder_id = ${recording ? staff.id : null}
       where id = ${day.id} and revision = ${day.revision} and recorded_at is null ${rosterCheck}

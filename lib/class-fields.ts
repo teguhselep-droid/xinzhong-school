@@ -5,6 +5,7 @@ export type ClassRow = {
   teacherId: number;
   teacher: string;
   location: string;
+  classroomId: number | null;
   monthlyFee: number | null;
   dailyFee: number | null;
   start: string | null;
@@ -26,6 +27,7 @@ export type ClassDay = {
   teacherId: number;
   teacher: string;
   location: string;
+  classroomId: number | null;
   recordedAt: string | null;
   canRecord: boolean;
   canRemove: boolean;

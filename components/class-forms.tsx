@@ -69,6 +69,28 @@ export function classDate(date: string | null) {
 export const classHours = (minutes: number) => new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(minutes / 60);
 const personName = (person: { nameId: string; nameZh: string }) => [person.nameId, person.nameZh].filter(Boolean).join(' ');
 
+function ClassroomField({ id, value, change }: { id: string; value: number | null; change: (id: number, name: string) => void }) {
+  const [rooms, setRooms] = useState<{ id: number; name: string }[]>([]);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/classrooms', { signal: controller.signal, cache: 'no-store' }).then(async response => {
+      const result = await response.json() as { rooms: { id: number; name: string }[]; error?: string };
+      if (!response.ok) throw new Error(result.error);
+      setRooms(result.rooms);
+    }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    return () => controller.abort();
+  }, []);
+  return <Field><FieldLabel htmlFor={id}>Ruang kelas / 教室</FieldLabel>
+    <NativeSelect id={id} required value={value ?? ''} onChange={event => {
+      const room = rooms.find(room => room.id === Number(event.target.value));
+      if (room) change(room.id, room.name);
+    }}><NativeSelectOption value="">Pilih ruang kelas / 选择教室</NativeSelectOption>
+      {rooms.map(room => <NativeSelectOption key={room.id} value={room.id}>{room.name}</NativeSelectOption>)}
+    </NativeSelect>{error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+  </Field>;
+}
+
 function TeacherField({ value, change, teachers, assigned }: {
   value: string; change: (value: string) => void; teachers: ClassTeacher[]; assigned?: string;
 }) {
@@ -137,6 +159,7 @@ export function ClassEditor({ group, roster, teachers, close, saved }: {
   const [name, setName] = useState(group?.name ?? '');
   const [teacher, setTeacher] = useState(String(group?.teacherId ?? ''));
   const [location, setLocation] = useState(group?.location ?? '');
+  const [classroomId, setClassroomId] = useState(group?.classroomId ?? null);
   const [dailyFee, setDailyFee] = useState(group?.dailyFee === null || !group ? '' : String(group.dailyFee));
   const [dates, setDates] = useState<Date[]>([]);
   const [minutes, setMinutes] = useState('60');
@@ -148,7 +171,7 @@ export function ClassEditor({ group, roster, teachers, close, saved }: {
     <DialogContent showCloseButton={false} aria-describedby={undefined} className="student-editor">
       <DialogHeader><DialogTitle>{group ? 'Edit kelas / 编辑班级' : 'Tambah kelas / 添加班级'}</DialogTitle></DialogHeader>
       <form onSubmit={e => submit(e, {
-        action: group ? 'edit' : 'create', id, name, teacherId: Number(teacher), location,
+        action: group ? 'edit' : 'create', id, name, teacherId: Number(teacher), location, classroomId,
         dailyFee: dailyFee === '' ? null : Number(dailyFee),
         studentIds: [...selectedIds].filter(id => !originalIds.has(id)),
         removeStudentIds: [...originalIds].filter(id => !selectedIds.has(id)), revision: group?.revision,
@@ -166,10 +189,7 @@ export function ClassEditor({ group, roster, teachers, close, saved }: {
               <Input id="class-daily-fee" type="number" min={1} max={maxTransactionAmount} step={1}
                 required={!group} value={dailyFee} onChange={event => setDailyFee(event.target.value)} />
             </Field>
-            <Field>
-              <FieldLabel htmlFor="class-form-location">Lokasi / 地点</FieldLabel>
-              <Input id="class-form-location" required maxLength={200} value={location} onChange={e => setLocation(e.target.value)} />
-            </Field>
+            <ClassroomField id="class-form-location" value={classroomId} change={(id, name) => { setClassroomId(id); setLocation(name); }} />
             {!group && <>
               <Field>
                 <FieldLabel htmlFor="class-form-time">Jam mulai / 开始时间</FieldLabel>
@@ -331,6 +351,7 @@ export function MeetingEditor({ group, day, roster, teachers, close, saved }: {
   const [minutes, setMinutes] = useState(String(day.minutes));
   const [teacher, setTeacher] = useState(String(day.teacherId));
   const [location, setLocation] = useState(day.location);
+  const [classroomId, setClassroomId] = useState(day.classroomId);
   const [entries, setEntries] = useState(roster ?? []);
   const [date, setDate] = useState(day.date);
   const onLeave = (entry: AttendanceEntry) => isOnClassLeave(entry.leaves, date);
@@ -345,7 +366,7 @@ export function MeetingEditor({ group, day, roster, teachers, close, saved }: {
         const values = new FormData(e.currentTarget);
         return submit(e, {
           action: roster ? 'record' : 'schedule', id: day.id, classId: group.id, revision: day.revision,
-          date, time: values.get('time'), minutes: Number(minutes), teacherId: Number(teacher), location,
+          date, time: values.get('time'), minutes: Number(minutes), teacherId: Number(teacher), location, classroomId,
           entries: entries.map(entry => ({ assignmentId: entry.assignmentId, present: onLeave(entry) ? false : entry.present, notes: entry.notes })),
         });
       }}>
@@ -361,10 +382,7 @@ export function MeetingEditor({ group, day, roster, teachers, close, saved }: {
             </Field>
             <DurationField value={minutes} change={setMinutes} />
             <TeacherField value={teacher} change={setTeacher} teachers={teachers} assigned={day.teacher} />
-            <Field className="sm:col-span-2">
-              <FieldLabel htmlFor="meeting-location">Lokasi / 地点</FieldLabel>
-              <Input id="meeting-location" required maxLength={200} value={location} onChange={e => setLocation(e.target.value)} />
-            </Field>
+            <ClassroomField id="meeting-location" value={classroomId} change={(id, name) => { setClassroomId(id); setLocation(name); }} />
           </FieldGroup>
           {roster && <>
             <div className="flex flex-wrap items-center justify-between gap-2">

@@ -3,7 +3,7 @@ import { and, asc, eq, like, or } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { students, teachers } from '@/db/schema';
 import { current } from '@/lib/server-auth';
-import { attendanceList, classCalendar, classDetails, classList, meetingRoster, studentClassHistory, teacherClassHistory } from '@/lib/class-data';
+import { attendanceList, classCalendar, classWeekCalendar, classDetails, classList, meetingRoster, studentClassHistory, teacherClassHistory } from '@/lib/class-data';
 import { canManageClasses } from '@/lib/class-fields';
 import { ensureRegistrationNumbers } from '@/lib/registration-numbers';
 import { classRequest, ClassRequestError } from '@/lib/class-writes';
@@ -22,6 +22,15 @@ export async function GET(req: Request) {
     const db = getDb();
     const query = new URL(req.url).searchParams;
     switch (query.get('view')) {
+      case 'week': {
+        const start = query.get('start') ?? '';
+        const date = new Date(start);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !Number.isFinite(date.getTime()) ||
+          date.toISOString().slice(0, 10) !== start || start < '1999-12-27' || start > '2099-12-31') {
+          return reply({ error: 'Tanggal tidak valid / 日期无效' }, 400);
+        }
+        return reply(await classWeekCalendar(db, start));
+      }
       case 'calendar': {
         const month = query.get('month') ?? '';
         if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) {

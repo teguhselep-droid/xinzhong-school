@@ -40,6 +40,10 @@ export type ClassTeacher = { id: number; nameId: string; nameZh: string };
 export type ClassCalendarEntry = {
   id: string; classId: string; name: string; code: string; date: string; time: string;
 };
+export type ClassWeekCalendar = {
+  rooms: { id: number; name: string }[];
+  entries: (ClassCalendarEntry & { classroomId: number | null; startsAt: number; endsAt: number })[];
+};
 export type ClassHistoryPage = {
   rows: Pick<ClassRow, 'id' | 'code' | 'name'>[];
   page: number;

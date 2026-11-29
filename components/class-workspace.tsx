@@ -9,6 +9,8 @@ import {
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import ClassWeekCalendarView from '@/components/class-week-calendar';
 import { Card, CardContent, CardFooter } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -87,9 +89,10 @@ function SearchBox({ search, change }: { search: string; change: (search: string
 }
 
 function ClassScheduleCalendar({ close }: { close: () => void }) {
+  const [mode, setMode] = useState<'month' | 'week'>('month');
   const [month, setMonth] = useState(todayJakarta().slice(0, 7));
   const [search, setSearch] = useState('');
-  const result = useClassData<ClassCalendarEntry[]>(month ? { view: 'calendar', month, search } : null);
+  const result = useClassData<ClassCalendarEntry[]>(mode === 'month' && month ? { view: 'calendar', month, search } : null);
   const first = new Date((month || todayJakarta().slice(0, 7)) + '-01T00:00:00Z');
   const offset = (first.getUTCDay() + 6) % 7;
   const dayCount = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
@@ -106,10 +109,15 @@ function ClassScheduleCalendar({ close }: { close: () => void }) {
     setMonth(date.toISOString().slice(0, 7));
   }
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
-    <DialogContent className="sm:max-w-6xl" showCloseButton={false} aria-describedby={undefined}>
+    <DialogContent className="max-h-[95vh] overflow-y-auto sm:max-w-6xl" showCloseButton={false} aria-describedby={undefined}>
       <DialogHeader><DialogTitle>Kalender kelas / 课程日历</DialogTitle></DialogHeader>
+      <ToggleGroup type="single" variant="outline" value={mode} aria-label="Tampilan kalender / 日历视图"
+        onValueChange={value => { if (value === 'month' || value === 'week') setMode(value); }}>
+        <ToggleGroupItem value="month">Bulanan / 月视图</ToggleGroupItem>
+        <ToggleGroupItem value="week">Mingguan / 周视图</ToggleGroupItem>
+      </ToggleGroup>
       <FieldGroup className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field>
+        {mode === 'month' && <Field>
           <FieldLabel htmlFor="class-calendar-month">Bulan / 月份</FieldLabel>
           <div className="flex items-center gap-2">
             <Button type="button" variant="outline" size="icon" disabled={month <= '2000-01'}
@@ -119,7 +127,7 @@ function ClassScheduleCalendar({ close }: { close: () => void }) {
             <Button type="button" variant="outline" size="icon" disabled={month >= '2099-12'}
               aria-label="Bulan berikutnya / 下个月" onClick={() => moveMonth(1)}><ChevronRight /></Button>
           </div>
-        </Field>
+        </Field>}
         <Field>
           <FieldLabel htmlFor="class-calendar-search">Filter nama kelas / 筛选班级名称</FieldLabel>
           <Input id="class-calendar-search" maxLength={150} value={search}
@@ -127,7 +135,8 @@ function ClassScheduleCalendar({ close }: { close: () => void }) {
         </Field>
       </FieldGroup>
       <ErrorMessage message={result.error} />
-      {month && <Table className="min-w-[700px] table-fixed" aria-label="Kalender kelas / 课程日历">
+      {mode === 'week' && <ClassWeekCalendarView search={search} initialDate={month === today.slice(0, 7) || !month ? today : month + '-01'} />}
+      {mode === 'month' && month && <Table className="min-w-[700px] table-fixed" aria-label="Kalender kelas / 课程日历">
         <TableHeader><TableRow>{['Sen / 一', 'Sel / 二', 'Rab / 三', 'Kam / 四', 'Jum / 五', 'Sab / 六', 'Min / 日']
           .map(label => <TableHead key={label} scope="col" className="text-center">{label}</TableHead>)}</TableRow></TableHeader>
         <TableBody>{Array.from({ length: weeks }, (_, week) => <TableRow key={week}>
@@ -147,8 +156,8 @@ function ClassScheduleCalendar({ close }: { close: () => void }) {
           })}
         </TableRow>)}</TableBody>
       </Table>}
-      {month && !result.data && !result.error && <div role="status">{loadingText}</div>}
-      {result.data?.length === 0 && <div role="status">Tidak ada jadwal / 暂无课次</div>}
+      {mode === 'month' && month && !result.data && !result.error && <div role="status">{loadingText}</div>}
+      {mode === 'month' && result.data?.length === 0 && <div role="status">Tidak ada jadwal / 暂无课次</div>}
       <DialogFooter><Button type="button" variant="outline" onClick={close}>Tutup / 关闭</Button></DialogFooter>
     </DialogContent>
   </Dialog>;

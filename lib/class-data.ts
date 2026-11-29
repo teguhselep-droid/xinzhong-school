@@ -59,6 +59,20 @@ export function classCalendar(db: ReturnType<typeof getDb>, month: string, searc
   `);
 }
 
+export async function classWeekCalendar(db: ReturnType<typeof getDb>, start: string) {
+  const [rooms, entries] = await Promise.all([
+    db.all<{ id: number; name: string }>(sql`select id, name from classrooms order by name collate nocase, id`),
+    db.all<import('@/lib/class-fields').ClassWeekCalendar['entries'][number]>(sql`
+      select d.id, c.id as classId, c.name, c.code, d.date, d.time,
+        b.classroom_id as classroomId, b.starts_at as startsAt, b.ends_at as endsAt
+      from classroom_bookings b join class_days d on d.id = b.id join classes c on c.id = b.class_id
+      where b.starts_at < unixepoch(${start}, '+7 days') and b.ends_at > unixepoch(${start})
+      order by b.starts_at, c.code, d.day_number
+    `),
+  ]);
+  return { rooms, entries };
+}
+
 export function classRoster(db: ReturnType<typeof getDb>, classId: string) {
   return db.select({
     assignmentId: studentClassAssignments.id, id: students.id, nameId: students.nameId,

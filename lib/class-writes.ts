@@ -33,6 +33,7 @@ const location = z.string().trim().min(1).max(200);
 const minutes = z.number().int().min(1).max(1440);
 const classProfile = {
   id: classId, name: z.string().trim().min(1).max(200), teacherId, location,
+  dailyFee: z.number().int().min(1).max(maxTransactionAmount).nullable().optional(),
   monthlyFee: z.number().int().min(0).max(maxTransactionAmount).nullable().optional(),
   studentIds: z.array(z.number().int().positive()).max(300),
 };
@@ -54,6 +55,7 @@ const input = z.discriminatedUnion('action', [
   z.object({ action: z.literal('remove-day'), classId, id: meetingProfile.id, revision: meetingProfile.revision }),
   z.object({ action: z.literal('add-leave'), classId, id: z.string().uuid(),
     assignmentId: z.string().min(1).max(80), startsOn: date, endsOn: date, reason: z.string().trim().min(1).max(300) }),
+  z.object({ action: z.literal('remove-leave'), classId, id: z.string().uuid() }),
   z.object({
     action: z.literal('record'), ...meetingProfile,
     entries: z.array(z.object({
@@ -70,16 +72,56 @@ export async function classRequest(db: DB, staff: Staff, body: unknown) {
   const parsed = input.safeParse(body);
   if (!parsed.success) throw new ClassRequestError(invalid);
   const data = parsed.data;
+  if (data.action === 'remove-leave' && staff.role !== 'supervisor') {
+    throw new ClassRequestError(forbidden, 403);
+  }
   const manager = canManageClasses(staff.role);
   if (data.action === 'record' ? !canTakeAttendance(staff.role) : !manager) {
     throw new ClassRequestError(forbidden, 403);
   }
   if (data.action === 'add-day' || data.action === 'remove-day') return changeSchedule(db, staff, data);
   if (data.action === 'add-leave') return addClassLeave(db, staff, data);
+  if (data.action === 'remove-leave') return removeClassLeave(db, staff, data);
   const teacher = await teacherLabel(db, data.teacherId);
   if (!teacher) throw new ClassRequestError('Guru tidak ditemukan / 未找到教师', 404);
   if (data.action === 'create' || data.action === 'edit') return saveClass(db, staff, data, teacher);
   return saveMeeting(db, staff, data, teacher);
+}
+
+async function removeClassLeave(db: DB, staff: Staff, data: Extract<z.infer<typeof input>, { action: 'remove-leave' }>) {
+  const [leave] = await db.all<{ code: string; assignmentId: string; startsOn: string; endsOn: string;
+    reason: string; student: string }>(sql`
+    select c.code, l.assignment_id as assignmentId, l.starts_on as startsOn, l.ends_on as endsOn,
+      l.reason, trim(coalesce(s.registration_number, '') || ' ' || s.name_id) as student
+    from class_leaves l join student_class_assignments e on e.id = l.assignment_id
+    join classes c on c.id = e.class_id join students s on s.id = e.student_id
+    where l.id = ${data.id} and c.id = ${data.classId}
+  `);
+  // Retrying a cancellation must not create another audit entry or change attendance again.
+  if (!leave) return { id: data.id };
+  const guard = sql`exists (select 1 from class_leaves l join student_class_assignments e on e.id = l.assignment_id
+    where l.id = ${data.id} and e.class_id = ${data.classId})`;
+  const affected = sql`assignment_id = ${leave.assignmentId} and on_leave = 1
+    and day_id in (select id from class_days where class_id = ${data.classId}
+      and date between ${leave.startsOn} and ${leave.endsOn})
+    and not exists (select 1 from class_leave_days x join class_leaves other on other.assignment_id = x.assignment_id
+      and x.date between other.starts_on and other.ends_on
+      where x.day_id = class_attendance.day_id and x.assignment_id = class_attendance.assignment_id
+        and other.id <> ${data.id})`;
+  await writeBatch(db, [
+    audit(staff, classPages.detail, leave.code, [{ field: 'Cuti murid / 学生暂停上课',
+      from: [leave.student, leave.startsOn + ' – ' + leave.endsOn, leave.reason].join(' · '),
+      to: 'Dihapus / 已删除' }], guard),
+    sql`insert into edit_history (edited_at, user_id, username, page, record_id, field, from_value, to_value)
+      select ${new Date().toISOString()}, ${staff.id}, ${staff.username}, ${classPages.records},
+        ${leave.code} || printf('%02d', d.day_number), 'Kehadiran / 出勤',
+        ${leave.student + ' · Cuti / 暂停上课'}, ${leave.student + ' · Tidak hadir / 缺席'}
+      from class_attendance join class_days d on d.id = day_id where ${affected} and ${guard}`,
+    sql`update class_attendance set on_leave = 0 where ${affected} and ${guard}`,
+    sql`update classes set revision = revision + 1 where id = ${data.classId} and ${guard}`,
+    sql`delete from class_leaves where id = ${data.id} and ${guard}`,
+  ]);
+  return { id: data.id };
 }
 
 async function addClassLeave(db: DB, staff: Staff, data: Extract<z.infer<typeof input>, { action: 'add-leave' }>) {
@@ -139,9 +181,9 @@ async function saveClass(db: DB, staff: Staff, data: ClassInput, teacher: string
     const dates = [...new Set(data.dates)].sort();
     const period = dates[0].slice(2, 4) + dates[0].slice(5, 7);
     const create = sql`
-      insert into classes (id, code, name, teacher_id, location, monthly_fee, created_at, recorded_by, update_token)
+      insert into classes (id, code, name, teacher_id, location, monthly_fee, daily_fee, created_at, recorded_by, update_token)
       select ${data.id}, ${period} || printf('%02d', n + 1), ${data.name}, ${data.teacherId}, ${data.location},
-        ${data.monthlyFee ?? null}, ${createdAt}, ${staff.username}, ${token}
+        ${data.monthlyFee ?? null}, ${data.dailyFee ?? null}, ${createdAt}, ${staff.username}, ${token}
       from (select coalesce(max(cast(substr(code, 5, 2) as integer)), 0) as n from classes where code like ${period + '%'})
       where n < 99 on conflict(id) do nothing
     `;
@@ -167,6 +209,7 @@ async function saveClass(db: DB, staff: Staff, data: ClassInput, teacher: string
   }
 
   if (!old) throw new ClassRequestError(missing, 404);
+  const dailyFee = data.dailyFee === undefined ? old.dailyFee : data.dailyFee;
   const monthlyFee = data.monthlyFee === undefined ? old.monthlyFee : data.monthlyFee;
   if (old.revision !== data.revision) throw new ClassRequestError(stale, 409);
   const roster = await classRoster(db, data.id);
@@ -179,9 +222,9 @@ async function saveClass(db: DB, staff: Staff, data: ClassInput, teacher: string
   if (existing.size - removed.size + added.length > 300) {
     throw new ClassRequestError('Maksimal 300 murid per kelas / 每班最多300名学生');
   }
-  const changes = compare(old, { ...data, monthlyFee }, [
+  const changes = compare(old, { ...data, monthlyFee, dailyFee }, [
     ['name', 'Nama kelas / 班级名称'], ['teacherId', 'Guru default / 默认教师'], ['location', 'Lokasi / 地点'],
-    ['monthlyFee', 'Tarif bulanan / 月费'],
+    ['monthlyFee', 'Tarif bulanan / 月费'], ['dailyFee', 'Tarif per hari kelas / 每课次学费'],
   ]);
   for (const id of added) changes.push({ field: 'Pendaftaran kelas / 班级报名', from: '', to: String(id) });
   for (const student of roster) {
@@ -195,7 +238,7 @@ async function saveClass(db: DB, staff: Staff, data: ClassInput, teacher: string
 
   const [updated] = await writeBatch(db, [
     sql`update classes set name = ${data.name}, teacher_id = ${data.teacherId}, location = ${data.location},
-      monthly_fee = ${monthlyFee},
+      monthly_fee = ${monthlyFee}, daily_fee = ${dailyFee},
       revision = revision + 1, update_token = ${token} where id = ${data.id} and revision = ${old.revision}`,
     enroll,
     sql`update student_class_assignments set removed_at = ${createdAt}

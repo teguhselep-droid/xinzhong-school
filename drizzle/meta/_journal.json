@@ -183,6 +183,13 @@
       "when": 1795586193503,
       "tag": "0025_chunky_scalphunter",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1795777849746,
+      "tag": "0026_cooing_ultimatum",
+      "breakpoints": true
     }
   ]
 }

@@ -22,7 +22,7 @@ const common = {
 };
 const input = z.discriminatedUnion('kind', [
   z.object({ ...common, kind: z.literal('tuition'), studentNumber, classCode: tuitionFields.classCode,
-    amount: positiveMoney, days: z.array(z.object({
+    dayCount: z.number().int().min(1).max(99), dailyFee: positiveMoney, days: z.array(z.object({
       id: z.string().min(1).max(40), code: z.string().regex(/^\d{8}$/), date: z.string().length(10),
     })).min(1).max(99) }),
   z.object({ ...common, kind: z.literal('purchase'), studentNumber,
@@ -111,6 +111,12 @@ export async function createPayment(db: ReturnType<typeof getDb>, form: FormData
       const group = await paymentClass(db, student.id, data.classCode);
       if (!group) throw new PaymentError('Murid belum terdaftar di kelas ini / 学生未报名此班级', 404);
       const available = await payableDays(db, student.id, group);
+      if (!group.dailyFee || data.dailyFee !== group.dailyFee) {
+        throw new PaymentError('Tarif per hari kelas belum ditetapkan atau telah berubah / 每课次学费未设定或已更改', 409);
+      }
+      const oldest = available.filter(day => !day.paid && !day.onLeave).slice(0, data.dayCount);
+      if (oldest.length !== data.dayCount || data.days.length !== data.dayCount ||
+        oldest.some((day, index) => day.id !== data.days[index]?.id)) throw new PaymentError(stale, 409);
       const selected = new Map(data.days.map(day => [day.id, day]));
       const days = available.filter(day => selected.has(day.id));
       if (days.length !== data.days.length || days.some(day => {
@@ -123,10 +129,10 @@ export async function createPayment(db: ReturnType<typeof getDb>, form: FormData
       receipt.classId = group.id;
       receipt.classCode = group.code;
       receipt.className = group.name;
-      receipt.monthlyFee = group.monthlyFee;
+      receipt.dailyFee = group.dailyFee;
       receipt.categoryId = 'tuition-income';
       receipt.memo = student.number + ' / ' + group.code;
-      receipt.total = data.amount;
+      receipt.total = group.dailyFee * data.dayCount;
       receipt.detail = JSON.stringify(detail);
     } else {
       const ids = [...new Set(data.items.map(item => item.productId))];

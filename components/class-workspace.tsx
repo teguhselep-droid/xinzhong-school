@@ -209,7 +209,7 @@ function ClassList({ manager }: { manager: boolean }) {
   </>;
 }
 
-function ClassDetail({ id, manager }: { id: string; manager: boolean }) {
+function ClassDetail({ id, manager, supervisor }: { id: string; manager: boolean; supervisor: boolean }) {
   const [reload, setReload] = useState(0);
   const [editing, setEditing] = useState<ClassDay | null>(null);
   const [adding, setAdding] = useState(false);
@@ -284,7 +284,7 @@ function ClassDetail({ id, manager }: { id: string; manager: boolean }) {
       setAdding(false);
       refreshSchedule('Jadwal ditambahkan / 课次已添加');
     }} />}
-    {leaveOpen && detail.data && <ClassLeaveDialog classId={id} roster={detail.data.roster} leaves={detail.data.leaves}
+    {leaveOpen && detail.data && <ClassLeaveDialog classId={id} supervisor={supervisor} roster={detail.data.roster} leaves={detail.data.leaves}
       close={() => setLeaveOpen(false)} saved={() => {
         setLeaveOpen(false);
         refreshSchedule('Cuti disimpan / 暂停上课记录已保存');
@@ -368,6 +368,6 @@ export default function ClassWorkspace({ role, view }: { role: string; view: key
   return <main className="workspace student-workspace">
     {view === 'classes' ? <ClassList manager={manager} /> :
       !params ? <Heading view={view} /> :
-      view === 'detail' ? <ClassDetail id={params.get('class') ?? ''} manager={manager} /> : <ClassRecords params={params} />}
+      view === 'detail' ? <ClassDetail id={params.get('class') ?? ''} manager={manager} supervisor={role === 'supervisor'} /> : <ClassRecords params={params} />}
   </main>;
 }

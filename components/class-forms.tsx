@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { Plus, X } from 'lucide-react';
+import { Plus, Trash2, X } from 'lucide-react';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
@@ -135,7 +137,7 @@ export function ClassEditor({ group, roster, teachers, close, saved }: {
   const [name, setName] = useState(group?.name ?? '');
   const [teacher, setTeacher] = useState(String(group?.teacherId ?? ''));
   const [location, setLocation] = useState(group?.location ?? '');
-  const [monthlyFee, setMonthlyFee] = useState(group?.monthlyFee === null || !group ? '' : String(group.monthlyFee));
+  const [dailyFee, setDailyFee] = useState(group?.dailyFee === null || !group ? '' : String(group.dailyFee));
   const [dates, setDates] = useState<Date[]>([]);
   const [minutes, setMinutes] = useState('60');
   const [selected, setSelected] = useState<ClassStudent[]>(roster);
@@ -147,7 +149,7 @@ export function ClassEditor({ group, roster, teachers, close, saved }: {
       <DialogHeader><DialogTitle>{group ? 'Edit kelas / 编辑班级' : 'Tambah kelas / 添加班级'}</DialogTitle></DialogHeader>
       <form onSubmit={e => submit(e, {
         action: group ? 'edit' : 'create', id, name, teacherId: Number(teacher), location,
-        monthlyFee: monthlyFee === '' ? null : Number(monthlyFee),
+        dailyFee: dailyFee === '' ? null : Number(dailyFee),
         studentIds: [...selectedIds].filter(id => !originalIds.has(id)),
         removeStudentIds: [...originalIds].filter(id => !selectedIds.has(id)), revision: group?.revision,
         dates: dates.map(isoDate), time: new FormData(e.currentTarget).get('time'), minutes: Number(minutes),
@@ -160,9 +162,9 @@ export function ClassEditor({ group, roster, teachers, close, saved }: {
           <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <TeacherField value={teacher} change={setTeacher} teachers={teachers} assigned={group?.teacher} />
             <Field>
-              <FieldLabel htmlFor="class-monthly-fee">Tarif bulanan (Rp) / 月费（印尼盾）</FieldLabel>
-              <Input id="class-monthly-fee" type="number" min={0} max={maxTransactionAmount} step={1}
-                required={!group} value={monthlyFee} onChange={event => setMonthlyFee(event.target.value)} />
+              <FieldLabel htmlFor="class-daily-fee">Tarif per hari kelas (Rp) / 每课次学费（印尼盾）</FieldLabel>
+              <Input id="class-daily-fee" type="number" min={1} max={maxTransactionAmount} step={1}
+                required={!group} value={dailyFee} onChange={event => setDailyFee(event.target.value)} />
             </Field>
             <Field>
               <FieldLabel htmlFor="class-form-location">Lokasi / 地点</FieldLabel>
@@ -244,26 +246,49 @@ export function AddMeetingDialog({ classId, close, saved }: { classId: string; c
   </Dialog>;
 }
 
-export function ClassLeaveDialog({ classId, roster, leaves, close, saved }: {
-  classId: string; roster: Enrollment[]; leaves: ClassLeave[]; close: () => void; saved: () => void;
+export function ClassLeaveDialog({ classId, supervisor, roster, leaves, close, saved }: {
+  classId: string; supervisor: boolean; roster: Enrollment[]; leaves: ClassLeave[]; close: () => void; saved: () => void;
 }) {
   const [id] = useState(() => crypto.randomUUID());
   const [startsOn, setStartsOn] = useState('');
+  const [removing, setRemoving] = useState<ClassLeave | null>(null);
   const { busy, error, submit } = useClassSave(saved);
   return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
     <DialogContent showCloseButton={false} aria-describedby={undefined} className="student-editor">
       <DialogHeader><DialogTitle>Cuti murid / 学生暂停上课</DialogTitle></DialogHeader>
       {!!leaves.length && <Table>
         <TableHeader><TableRow>
+          {supervisor && <TableHead><span className="sr-only">Hapus / 删除</span></TableHead>}
           <TableHead>Murid / 学生</TableHead><TableHead>Mulai / 开始日期</TableHead><TableHead>Sampai / 结束日期</TableHead>
           <TableHead>Alasan / 原因</TableHead><TableHead>Dicatat oleh / 录入人</TableHead>
         </TableRow></TableHeader>
         <TableBody>{leaves.map(leave => <TableRow key={leave.id}>
+          {supervisor && <TableCell><Button type="button" variant="destructive" size="sm" disabled={busy}
+            onClick={() => setRemoving(leave)}><Trash2 data-icon="inline-start" />Hapus / 删除</Button></TableCell>}
           <TableCell>{leave.registrationNumber} · {leave.student}</TableCell><TableCell>{classDate(leave.startsOn)}</TableCell>
           <TableCell>{classDate(leave.endsOn)}</TableCell><TableCell className="whitespace-normal">{leave.reason}</TableCell>
           <TableCell>{leave.recordedBy}</TableCell>
         </TableRow>)}</TableBody>
       </Table>}
+      {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+      {removing && <AlertDialog open onOpenChange={open => { if (!open && !busy) setRemoving(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Hapus cuti murid? / 删除学生请假记录？</AlertDialogTitle>
+            <AlertDialogDescription>
+              {removing.registrationNumber} · {removing.student} · {classDate(removing.startsOn)} – {classDate(removing.endsOn)}.
+              {' '}Cuti dibatalkan. Kehadiran yang sudah dicatat sebagai cuti menjadi tidak hadir. / 请假将被取消。已记录为请假的出勤将改为缺席。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Batal / 取消</AlertDialogCancel>
+            <AlertDialogAction disabled={busy} onClick={event => {
+              void submit(event, { action: 'remove-leave', classId, id: removing.id });
+              setRemoving(null);
+            }}>Hapus / 删除</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>}
       {roster.length ? <form onSubmit={event => {
         const fields = new FormData(event.currentTarget);
         return submit(event, { action: 'add-leave', id, classId, startsOn, endsOn: fields.get('endsOn'),
@@ -293,7 +318,6 @@ export function ClassLeaveDialog({ classId, roster, leaves, close, saved }: {
             <FieldLabel htmlFor="leave-reason">Alasan / 原因</FieldLabel>
             <Textarea id="leave-reason" name="reason" rows={2} required maxLength={300} />
           </Field>
-          {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
           <SubmitFooter busy={busy} close={close} />
         </FieldGroup>
       </form> : <DialogFooter><Button type="button" variant="outline" onClick={close}>Tutup / 关闭</Button></DialogFooter>}

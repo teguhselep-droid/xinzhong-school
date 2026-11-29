@@ -110,7 +110,8 @@ export async function POST(req: Request) {
       if (cause.message.includes('PAYMENT_BANK_INVALID')) return fail('Pilih rekening bank / 请选择银行账户');
       if (cause.message.includes('PAYMENT_DAY_ALREADY_PAID')) return fail('Ada hari kelas yang sudah dirujuk dalam pembayaran / 有课次已关联付款', 409);
       if (cause.message.includes('PAYMENT_DAYS_REQUIRED')) return fail('Pilih hari kelas / 请选择课次');
-      if (cause.message.includes('PAYMENT_FEE_CHANGED')) return fail('Tarif bulanan telah berubah / 月费已更改', 409);
+      if (cause.message.includes('PAYMENT_DAILY_FEE_CHANGED')) return fail('Tarif per hari kelas telah berubah / 每课次学费已更改', 409);
+      if (cause.message.includes('PAYMENT_FEE_CHANGED')) return fail('Tarif telah berubah / 学费已更改', 409);
       if (cause.message.includes('PAYMENT_EXCEEDS_DUE')) return fail('Jumlah melebihi sisa tagihan / 金额超过剩余应付金额', 409);
       if (cause.message.includes('TUITION_MONTH_ON_LEAVE')) return fail('Tagihan dilewati karena cuti / 暂停上课期间免收月费', 409);
       if (cause.message.includes('TUITION_DAY_ON_LEAVE')) return fail('Hari cuti tidak dapat dipilih / 无法选择暂停上课的课次', 409);

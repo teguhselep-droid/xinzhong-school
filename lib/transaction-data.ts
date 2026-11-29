@@ -33,14 +33,14 @@ export function paymentStudentSuggestions(db: DB, search: string) {
 
 export function paymentClasses(db: DB, studentId: number) {
   return db.all<PaymentClass>(sql`
-    select c.id, c.code, c.name, c.monthly_fee as monthlyFee from classes c join student_class_assignments a on a.class_id = c.id
+    select c.id, c.code, c.name, c.monthly_fee as monthlyFee, c.daily_fee as dailyFee from classes c join student_class_assignments a on a.class_id = c.id
     where a.student_id = ${studentId} order by c.code desc
   `);
 }
 
 export async function paymentClass(db: DB, studentId: number, code: string) {
   const [group] = await db.all<PaymentClass>(sql`
-    select c.id, c.code, c.name, c.monthly_fee as monthlyFee from classes c join student_class_assignments a on a.class_id = c.id
+    select c.id, c.code, c.name, c.monthly_fee as monthlyFee, c.daily_fee as dailyFee from classes c join student_class_assignments a on a.class_id = c.id
     where a.student_id = ${studentId} and c.code = ${code}
   `);
   return group;
@@ -153,10 +153,15 @@ export async function tuitionStatus(db: DB, month: string, query: URLSearchParam
     select s.registration_number as studentNumber, trim(s.name_id || ' ' || s.name_zh) as studentName,
       c.code as classCode, c.name as className, coalesce(a.attended, 0) as attended,
       coalesce(a.referenced, 0) as referenced, coalesce(a.unreferencedDays, '[]') as unreferencedDays,
-      coalesce(b.fee, c.monthly_fee) as fee, coalesce(p.paid, 0) as paid, coalesce(w.waived, 0) as waived,
+      c.daily_fee as dailyFee, coalesce(b.fee, c.monthly_fee) as fee, coalesce(p.paid, 0) as paid, coalesce(w.waived, 0) as waived,
       b.fee is null and l.student_id is not null as skipped,
       case when b.fee is null and l.student_id is not null then 0
-        when b.fee is not null then max(0, b.fee - coalesce(p.paid, 0) - coalesce(w.waived, 0)) end as due
+        when b.fee is not null then max(0, b.fee - coalesce(p.paid, 0) - coalesce(w.waived, 0))
+        when c.daily_fee is not null then c.daily_fee * (
+          select count(*) from class_days d where d.class_id = c.id and substr(d.date, 1, 7) = ${month}
+            and not exists (select 1 from tuition_coverage t where t.student_id = m.student_id and t.day_id = d.id and t.released = 0)
+            and not exists (select 1 from class_leave_days x where x.student_id = m.student_id and x.day_id = d.id)
+        ) end as due
     from monthly_pairs m join students s on s.id = m.student_id join classes c on c.id = m.class_id
     left join attended_days a on a.student_id = m.student_id and a.class_id = m.class_id
     left join tuition_bills b on b.student_id = m.student_id and b.class_id = m.class_id and b.month = ${month}

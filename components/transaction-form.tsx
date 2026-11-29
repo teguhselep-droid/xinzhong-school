@@ -13,7 +13,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { paymentDay, paymentMoney, transactionEndpoint, transactionRequest, useTransactionData } from '@/components/transaction-request';
 import { maxTransactionAmount } from '@/lib/accounting-fields';
-import { classLeaveLabel } from '@/lib/class-fields';
 import { maxInventoryQuantity } from '@/lib/inventory-fields';
 import { todayJakarta } from '@/lib/student-fields';
 import {
@@ -112,7 +111,6 @@ export default function TransactionForm({ kind, close, saved }: {
   const [days, setDays] = useState<PayableDay[] | null>(null);
   const [selected, setSelected] = useState<PayableDay[]>([]);
   const [tuitionAmount, setTuitionAmount] = useState('');
-  const [month, setMonth] = useState('');
   const [items, setItems] = useState<Item[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -143,15 +141,19 @@ export default function TransactionForm({ kind, close, saved }: {
     try {
       if (kind === 'tuition' && !days) {
         if (!fields.get('bank') || !fields.get('date')) throw new Error('Pilih rekening dan tanggal pembayaran / 请选择账户和付款日期');
-        const amount = Number(tuitionAmount);
-        if (!Number.isSafeInteger(amount) || amount < 1 || amount > maxTransactionAmount) {
-          throw new Error('Jumlah pembayaran tidak valid / 付款金额无效');
+        const count = Number(tuitionAmount);
+        if (!Number.isSafeInteger(count) || count < 1 || count > 99) {
+          throw new Error('Jumlah hari kelas harus 1–99 / 付款课次数须为1至99');
+        }
+        if (!group?.dailyFee || group.dailyFee * count > maxTransactionAmount) {
+          throw new Error('Tarif atau total pembayaran tidak valid / 学费或付款总额无效');
         }
         const query = new URLSearchParams({ view: 'days', student: number, class: classCode });
         const result = await transactionRequest<PayableDay[]>(transactionEndpoint + '?' + query);
-        setDays(result);
-        setMonth(result.some(day => day.date.startsWith(today.slice(0, 7))) ? today.slice(0, 7) : result[0]?.date.slice(0, 7) ?? '');
-        setSelected(current => result.filter(day => !day.paid && !day.onLeave && current.some(item => item.id === day.id)));
+        const oldest = result.filter(day => !day.paid && !day.onLeave).slice(0, count);
+        if (oldest.length < count) throw new Error('Jumlah hari kelas belum dibayar tidak mencukupi / 未付款课次数不足');
+        setDays(oldest);
+        setSelected(oldest);
         return;
       }
       const photo = fields.get('photo');
@@ -163,7 +165,7 @@ export default function TransactionForm({ kind, close, saved }: {
       }
       const base = { token, kind, bankId: fields.get('bank'), paymentDate: fields.get('date'), studentNumber: number };
       const payment = kind === 'tuition'
-        ? { ...base, classCode, amount: Number(tuitionAmount),
+        ? { ...base, classCode, dayCount: Number(tuitionAmount), dailyFee: group?.dailyFee,
           days: selected.map(({ id, code, date }) => ({ id, code, date })) }
         : kind === 'purchase' ? { ...base, items: items.map(item => ({
           productId: item.product.id, quantity: Number(item.quantity), discount: Number(item.discount),
@@ -181,12 +183,8 @@ export default function TransactionForm({ kind, close, saved }: {
     }
   }
 
-  const visibleDays = (days ?? []).filter(day => !month || day.date.startsWith(month));
-  const eligibleDays = visibleDays.filter(day => !day.paid && !day.onLeave);
-  const selectedIds = new Set(selected.map(day => day.id));
-  const allSelected = eligibleDays.length > 0 && eligibleDays.every(day => selectedIds.has(day.id));
   const disabled = busy || (kind !== 'tuition' && !banks.data?.length) || (kind !== 'expense' && !lookup.data?.student)
-    || (kind === 'tuition' && (!group || (days !== null && !selected.length)))
+    || (kind === 'tuition' && (!group?.dailyFee || (days !== null && !selected.length)))
     || (kind === 'purchase' && !items.length);
   return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
     <DialogContent ref={dialogRef} className={kind === 'purchase' ? 'sm:max-w-5xl' : 'student-editor'}
@@ -260,14 +258,18 @@ export default function TransactionForm({ kind, close, saved }: {
                 <Input id="payment-class-name" readOnly value={group?.name ?? ''} />
               </Field>
               <Field>
-                <FieldLabel htmlFor="tuition-amount">Jumlah pembayaran (Rp) / 本次付款（印尼盾）</FieldLabel>
-                <Input id="tuition-amount" type="number" min={1} max={maxTransactionAmount} step={1}
+                <FieldLabel htmlFor="tuition-amount">Jumlah hari kelas dibayar / 付款课次数</FieldLabel>
+                <Input id="tuition-amount" type="number" min={1} max={99} step={1}
                   value={tuitionAmount} onChange={event => setTuitionAmount(event.target.value)} required />
               </Field>
               <Field className="sm:col-span-2">
-                <FieldLabel htmlFor="tuition-reference">Referensi tarif bulanan / 月费参考</FieldLabel>
-                <Input id="tuition-reference" readOnly value={group?.monthlyFee === null || group?.monthlyFee === undefined
-                  ? 'Belum ditetapkan / 未设定' : paymentMoney(group.monthlyFee)} />
+                <FieldLabel htmlFor="tuition-reference">Referensi tarif per hari kelas / 每课次学费参考</FieldLabel>
+                <Input id="tuition-reference" readOnly value={group?.dailyFee === null || group?.dailyFee === undefined
+                  ? 'Belum ditetapkan / 未设定' : paymentMoney(group.dailyFee)} />
+              </Field>
+              <Field className="sm:col-span-2">
+                <FieldLabel htmlFor="tuition-total">Total Pembayaran / 付款总额</FieldLabel>
+                <Input id="tuition-total" readOnly value={paymentMoney((group?.dailyFee ?? 0) * Number(tuitionAmount))} />
               </Field>
             </>}
             {kind === 'expense' && <>
@@ -298,39 +300,17 @@ export default function TransactionForm({ kind, close, saved }: {
         </div>
         {days && <div className="flex flex-col gap-3">
           <p>{number} · {lookup.data?.student.name} · {classCode} · {group?.name}</p>
-          <Field>
-            <FieldLabel htmlFor="tuition-month-filter">Filter bulan / 筛选月份</FieldLabel>
-            <NativeSelect id="tuition-month-filter" value={month} onChange={event => setMonth(event.target.value)}>
-              <NativeSelectOption value="">Semua bulan / 全部月份</NativeSelectOption>
-              {[...new Set(days.map(day => day.date.slice(0, 7)))].sort().map(value =>
-                <NativeSelectOption key={value} value={value}>{value}</NativeSelectOption>)}
-            </NativeSelect>
-          </Field>
           <Table>
             <TableHeader><TableRow>
-              <TableHead>
-                <label className="flex items-center gap-2">
-                  <input type="checkbox" disabled={!eligibleDays.length || busy} checked={allSelected}
-                    ref={node => { if (node) node.indeterminate = !allSelected && eligibleDays.some(day => selectedIds.has(day.id)); }}
-                    onChange={event => setSelected(event.target.checked
-                      ? [...selected.filter(day => !eligibleDays.some(visible => visible.id === day.id)), ...eligibleDays]
-                      : selected.filter(day => !eligibleDays.some(visible => visible.id === day.id)))} />
-                  Pilih semua / 全选
-                </label>
-              </TableHead>
-              <TableHead>ID hari kelas / 课次编号</TableHead><TableHead>Tanggal / 日期</TableHead><TableHead>Status / 状态</TableHead>
+              <TableHead>ID hari kelas / 课次编号</TableHead><TableHead>Tanggal / 日期</TableHead>
             </TableRow></TableHeader>
-            <TableBody>{visibleDays.length ? visibleDays.map(day => <TableRow key={day.id}>
-              <TableCell><input type="checkbox" disabled={day.paid || day.onLeave || busy} checked={selectedIds.has(day.id)}
-                aria-label={'Pilih ' + day.code + ' / 选择'} onChange={event => setSelected(event.target.checked
-                  ? [...selected, day] : selected.filter(row => row.id !== day.id))} /></TableCell>
+            <TableBody>{selected.map(day => <TableRow key={day.id}>
               <TableCell>{day.code}</TableCell><TableCell>{paymentDay(day.date)}</TableCell>
-              <TableCell>{day.onLeave ? classLeaveLabel : day.paid ? 'Sudah dirujuk / 已关联付款' : '—'}</TableCell>
-            </TableRow>) : <TableRow><TableCell colSpan={4}>Belum ada jadwal / 暂无课次</TableCell></TableRow>}</TableBody>
+            </TableRow>)}</TableBody>
           </Table>
           <div className="flex flex-wrap justify-between gap-2">
-            <span>Jumlah hari dipilih / 已选课次数 · {selected.length}</span>
-            <strong>Total / 合计 · {paymentMoney(Number(tuitionAmount))}</strong>
+            <span>Jumlah hari kelas dibayar / 付款课次数 · {selected.length}</span>
+            <strong>Total / 合计 · {paymentMoney((group?.dailyFee ?? 0) * Number(tuitionAmount))}</strong>
           </div>
         </div>}        {(error || banks.error || lookup.error) && <Alert variant="destructive" className="mt-4">
           <AlertDescription>{error || banks.error || lookup.error}</AlertDescription>
@@ -340,7 +320,7 @@ export default function TransactionForm({ kind, close, saved }: {
             setDays(null); setError('');
           } : close}>{days ? 'Kembali / 返回' : 'Batal / 取消'}</Button>
           <Button type="submit" formNoValidate={kind === 'tuition'} disabled={disabled}>{busy ? 'Memproses / 处理中…' :
-            kind === 'tuition' && !days ? 'Lanjut / 继续' : 'Simpan / 保存'}</Button>        </DialogFooter>
+            kind === 'tuition' ? days ? 'Konfirmasi pembayaran / 确认付款' : 'Lanjut / 继续' : 'Simpan / 保存'}</Button>        </DialogFooter>
       </form>
     </DialogContent>
   </Dialog>;

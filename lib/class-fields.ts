@@ -6,6 +6,7 @@ export type ClassRow = {
   teacher: string;
   location: string;
   monthlyFee: number | null;
+  dailyFee: number | null;
   start: string | null;
   finish: string | null;
   dayCount: number;

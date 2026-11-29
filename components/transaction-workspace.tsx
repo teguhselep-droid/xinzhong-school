@@ -221,7 +221,7 @@ function TuitionStatusDialog({ close, supervisor }: { close: () => void; supervi
       <Table>
         <TableHeader><TableRow>
           <TableHead>Murid / 学生</TableHead><TableHead>Kelas / 班级</TableHead><TableHead>Hadir / 出勤</TableHead>
-          <TableHead>Hadir dengan referensi / 已关联付款的出勤</TableHead><TableHead>Tarif bulanan / 月费</TableHead>
+          <TableHead>Hadir dengan referensi / 已关联付款的出勤</TableHead><TableHead>Tarif per hari kelas / 每课次学费</TableHead>
           <TableHead>Sudah dibayar / 已付</TableHead><TableHead>Dihapuskan / 已减免</TableHead><TableHead>Sisa tagihan / 剩余应付</TableHead>
         </TableRow></TableHeader>
         <TableBody>{result.data?.rows.length ? result.data.rows.map(row => <TableRow key={row.studentNumber + row.classCode}>
@@ -233,8 +233,7 @@ function TuitionStatusDialog({ close, supervisor }: { close: () => void; supervi
               <ul>{row.unreferencedDays.map(day => <li key={day.code}>{day.code} · {paymentDay(day.date)}</li>)}</ul>
             </details>}
           </TableCell>
-          <TableCell>{row.skipped ? 'Tanpa tagihan (cuti) / 暂停上课免收月费' :
-            row.fee === null ? 'Belum ditetapkan / 未设定' : paymentMoney(row.fee)}</TableCell>
+          <TableCell>{row.dailyFee === null ? 'Belum ditetapkan / 未设定' : paymentMoney(row.dailyFee)}</TableCell>
           <TableCell>{paymentMoney(row.paid)}</TableCell>
           <TableCell>{paymentMoney(row.waived)}</TableCell>
           <TableCell>{row.due === null ? '—' : row.due === 0 && !row.skipped ? 'Lunas / 已结清' : paymentMoney(row.due)}
